@@ -21,7 +21,7 @@ test('generates 100 distinct addresses for each random rule', () => {
 })
 
 test('rejects invalid counts, malformed addresses and names longer than 64 characters', () => {
-    for (const invalid of [{count: 0}, {count: 101}, {count: 1.5}, {prefix: 'a@b'}, {prefix: 'x'.repeat(63)}, {suffix: ''}]) {
+    for (const invalid of [{count: 0}, {count: 10001}, {count: 1.5}, {prefix: 'a@b'}, {prefix: 'x'.repeat(63)}, {suffix: ''}]) {
         assert.deepEqual(generateAddresses({...options, ...invalid}), [])
     }
 })
@@ -31,4 +31,31 @@ test('exports only address and URL, separated by four hyphens with one record pe
     assert.equal(formatLinkExport(rows, '/api', 'https://mail.example.com'),
         'test@example.com----https://mail.example.com/api/receive/one\r\na@example.com----https://mail.example.com/api/receive/two')
     assert.equal(formatLinkExport([], '/api', 'https://mail.example.com'), '')
+})
+
+test('supports 10,000 unique addresses even for the full four-digit space', () => {
+    for (const rule of ['sequence', 'digits', 'letters', 'mixed']) {
+        const rows = generateAddresses({...options, rule, count: 10000, length: 4})
+        assert.equal(new Set(rows).size, 10000)
+        if (rule === 'digits') {
+            assert.ok(rows.includes('team0000@example.org'))
+            assert.ok(rows.includes('team9999@example.org'))
+        }
+    }
+})
+
+test('combines multiple placeholders with literals and retains the selected starting number', () => {
+    const rows = generateAddresses({...options, rule: 'custom', count: 10000,
+        template: 'shop-{seq:4}.{letters:3}-{mixed:4}_{digits:2}'})
+    assert.equal(new Set(rows).size, 10000)
+    assert.match(rows[0], /^shop-0008\.[a-z]{3}-[a-z0-9]{4}_\d{2}@example\.org$/)
+    assert.match(rows.at(-1), /^shop-10007\./)
+    const full = generateAddresses({...options, rule: 'custom', template: 'a{digits:2}-{digits:2}', count: 10000})
+    assert.equal(new Set(full).size, 10000)
+})
+
+test('rejects malformed, oversized or insufficient templates', () => {
+    for (const template of ['', 'fixed', 'a@b', 'a{seq:0}', '{bad:4}', '{digits:33}', '{seq:3', 'a..{seq:2}', 'a{letters:1}', 'x'.repeat(62) + '{seq:3}']) {
+        assert.deepEqual(generateAddresses({...options, rule: 'custom', template, count: 100}), [])
+    }
 })

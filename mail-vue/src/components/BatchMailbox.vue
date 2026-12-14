@@ -9,9 +9,18 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="t('batchCount')">
-          <el-input-number v-model="form.count" :min="1" :max="100" :precision="0" controls-position="right" />
+          <el-input-number v-model="form.count" :min="1" :max="MAX_MAILBOX_COUNT" :precision="0" controls-position="right" />
         </el-form-item>
-        <el-form-item :label="t('batchPrefix')">
+        <el-form-item v-if="form.rule === 'custom'" class="wide" :label="t('batchTemplate')">
+          <el-input v-model.trim="form.template" maxlength="256" />
+          <div class="tokens">
+            <el-button v-for="part in tokens" :key="part.value" size="small" @click="form.template += part.value">
+              {{ t('batchRules.' + part.type) }} {{ part.value }}
+            </el-button>
+          </div>
+          <p>{{ t('batchTemplateHelp') }}</p>
+        </el-form-item>
+        <el-form-item v-else :label="t('batchPrefix')">
           <el-input v-model.trim="form.prefix" maxlength="63" placeholder="team" />
         </el-form-item>
         <el-form-item :label="t('domain')">
@@ -19,11 +28,11 @@
             <el-option v-for="domain in settingStore.domainList" :key="domain" :value="domain" />
           </el-select>
         </el-form-item>
-        <template v-if="form.rule === 'sequence'">
-          <el-form-item :label="t('batchStart')">
+        <template v-if="form.rule === 'sequence' || form.rule === 'custom'">
+          <el-form-item v-if="form.rule === 'sequence' || form.template.includes('{seq:')" :label="t('batchStart')">
             <el-input-number v-model="form.start" :min="0" :max="999999999" :precision="0" controls-position="right" />
           </el-form-item>
-          <el-form-item :label="t('batchWidth')">
+          <el-form-item v-if="form.rule === 'sequence'" :label="t('batchWidth')">
             <el-input-number v-model="form.width" :min="1" :max="10" :precision="0" controls-position="right" />
           </el-form-item>
         </template>
@@ -56,20 +65,20 @@
       </el-form>
       <div v-if="addresses.length" class="preview">
         <strong>{{ t('batchPreview', {n: addresses.length}) }}</strong>
-        <div v-for="address in addresses" :key="address">{{ address }}</div>
+        <div>{{ addresses.join('\n') }}</div>
       </div>
-      <p v-else class="error">{{ t('batchInvalid') }}</p>
+      <p v-else class="error">{{ t(form.rule === 'custom' ? 'batchTemplateInvalid' : 'batchInvalid') }}</p>
       <el-button type="primary" :disabled="!addresses.length" @click="run">{{ t('batchCreate') }}</el-button>
     </template>
     <template v-else>
       <el-progress :percentage="Math.floor(processed * 100 / addresses.length)" />
       <strong aria-live="polite">{{ t('batchSummary', {n: created.length, skipped: skipped.length, total: addresses.length}) }}</strong>
       <p v-if="error" class="error">{{ error }}</p>
-      <template v-if="created.length">
+      <template v-if="!busy && created.length">
         <p v-if="roles">{{ t('batchSaveHint') }}</p>
         <el-input type="textarea" readonly :rows="5" :model-value="output" />
         <el-button @click="copy(output)">{{ t('copy') }}</el-button>
-        <template v-if="withLinks && !busy">
+        <template v-if="withLinks">
           <p v-if="missing.length" class="error">{{ t('batchLinksMissing', {n: missing.length}) }}</p>
           <el-button v-if="missing.length && !roles" @click="retryLinks">{{ t('batchRetryLinks') }}</el-button>
           <template v-if="validLinks.length">
@@ -82,11 +91,11 @@
           </template>
         </template>
       </template>
-      <details v-if="skipped.length">
+      <details v-if="!busy && skipped.length">
         <summary>{{ t('batchSkipped') }} ({{ skipped.length }})</summary>
         <div class="preview">{{ skipped.join('\n') }}</div>
       </details>
-      <el-button v-if="busy && !roles" @click="stop = true" :disabled="stop">{{ t('batchStop') }}</el-button>
+      <el-button v-if="busy" @click="stop = true" :disabled="stop">{{ t('batchStop') }}</el-button>
       <el-button v-if="!busy && processed < addresses.length" type="primary" @click="run">{{ t('batchContinue') }}</el-button>
       <el-button v-if="!busy" @click="reset">{{ t('batchAgain') }}</el-button>
     </template>
@@ -98,7 +107,7 @@ import {computed, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {useSettingStore} from '@/store/setting.js'
 import {createReceiveLink} from '@/request/account.js'
-import {formatLinkExport, generateAddresses, randomPassword} from '@/utils/mailbox-batch.js'
+import {formatLinkExport, generateAddresses, randomPassword, MAX_MAILBOX_COUNT, USER_REQUEST_SIZE} from '@/utils/mailbox-batch.js'
 import {userBatchAdd} from '@/request/user.js'
 
 const props = defineProps({roles: Array, createAddress: Function})
@@ -106,9 +115,13 @@ const busy = defineModel('busy', {type: Boolean, required: true})
 const emit = defineEmits(['created'])
 const {t} = useI18n()
 const settingStore = useSettingStore()
-const rules = ['sequence', 'mixed', 'letters', 'digits']
+const rules = ['sequence', 'mixed', 'letters', 'digits', 'custom']
+const tokens = [
+  {type: 'sequence', value: '{seq:4}'}, {type: 'letters', value: '{letters:3}'},
+  {type: 'digits', value: '{digits:4}'}, {type: 'mixed', value: '{mixed:6}'}
+]
 const form = reactive({
-  rule: 'sequence', prefix: 'team', suffix: settingStore.domainList[0],
+  rule: 'sequence', template: 'shop-{seq:4}-{letters:3}', prefix: 'team', suffix: settingStore.domainList[0],
   count: 5, start: 1, width: 3, length: 8
 })
 const role = ref()
@@ -157,16 +170,23 @@ async function run() {
   error.value = ''
   try {
     if (props.roles) {
-      if (!pendingUsers.length) {
-        pendingUsers = addresses.value.map(email => ({email, password: random.value ? randomPassword() : password.value}))
-      }
       const options = withLinks.value ? {mode: mode.value} : undefined
-      const result = await userBatchAdd(role.value, pendingUsers, options)
-      const saved = new Set(result.created)
-      const links = new Map(result.links?.map(link => [link.email, link]))
-      created.value = pendingUsers.filter(row => saved.has(row.email)).map(row => ({...row, ...links.get(row.email)}))
-      skipped.value = addresses.value.filter(email => !saved.has(email))
-      pendingUsers = []
+      while (!stop.value && processed.value < addresses.value.length) {
+        // Keep this chunk's passwords stable across retries.
+        if (!pendingUsers.length) {
+          const offset = processed.value
+          pendingUsers = addresses.value.slice(offset, offset + USER_REQUEST_SIZE)
+              .map(email => ({email, password: random.value ? randomPassword() : password.value}))
+        }
+        const result = await userBatchAdd(role.value, pendingUsers, options)
+        const saved = new Set(result.created)
+        const links = new Map(result.links?.map(link => [link.email, link]))
+        for (const row of pendingUsers) {
+          if (saved.has(row.email)) created.value.push({...row, ...links.get(row.email)})
+          else skipped.value.push(row.email)
+        }
+        pendingUsers = []
+      }
     } else {
       while (!stop.value && processed.value < addresses.value.length) {
         const email = addresses.value[processed.value]
@@ -243,6 +263,8 @@ async function copy(text) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px;
 }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.tokens .el-button { margin: 0; }
 .export-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .export-actions .el-button { flex: 1; margin: 0; }
 .wide { grid-column: 1 / -1; }

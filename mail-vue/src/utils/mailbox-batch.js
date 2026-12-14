@@ -22,22 +22,92 @@ export function randomPassword() {
     return randomString(18, letters + letters.toUpperCase() + digits)
 }
 
-export function generateAddresses({rule, prefix, suffix, count, start, width, length}) {
-    const validInt = (n, min, max) => Number.isInteger(n) && n >= min && n <= max
-    if (!validInt(count, 1, 100) || !suffix || !/^(?!\.)(?!.*\.\.)[a-zA-Z0-9._-]*$/.test(prefix)) return []
-    const sequential = rule === 'sequence'
-    if (sequential) {
-        if (!validInt(start, 0, 999999999) || !validInt(width, 1, 10)) return []
-    } else if (!Object.hasOwn(alphabets, rule) || !validInt(length, 4, 32)) {
-        return []
+export const MAX_MAILBOX_COUNT = 10000
+export const USER_REQUEST_SIZE = 100
+
+function validInt(n, min, max) {
+    return Number.isInteger(n) && n >= min && n <= max
+}
+
+function parseTemplate(template) {
+    if (!template || template.length > 256 || template.startsWith('.') ||
+        template.endsWith('.') || template.includes('..')) return []
+    const parts = []
+    for (const text of template.split(/(\{[^{}]*\})/).filter(Boolean)) {
+        if (/^[a-zA-Z0-9._-]+$/.test(text)) {
+            parts.push({text})
+            continue
+        }
+        const match = text.match(/^\{(seq|digits|letters|mixed):([1-9]\d?)\}$/)
+        if (!match) return []
+        const [, type, size] = match
+        const length = Number(size)
+        if (length > (type === 'seq' ? 10 : 32)) return []
+        parts.push({type, length})
+    }
+    return parts
+}
+
+// Sample without replacement, even when all 10,000 four-digit values are needed.
+function sampleIndices(size, count) {
+    const swaps = new Map()
+    const random = crypto.getRandomValues(new Uint32Array(count))
+    return random.map((value, i) => {
+        const last = size - i - 1
+        const index = Math.floor(value / 2 ** 32 * (last + 1))
+        const selected = swaps.get(index) ?? index
+        swaps.set(index, swaps.get(last) ?? last)
+        return selected
+    })
+}
+
+export function generateAddresses({rule, template, prefix, suffix, count, start, width, length}) {
+    if (!validInt(count, 1, MAX_MAILBOX_COUNT) || !suffix) return []
+    if (rule !== 'custom') {
+        if (!/^[a-zA-Z0-9._-]*$/.test(prefix)) return []
+        if (rule === 'sequence') {
+            if (!validInt(width, 1, 10)) return []
+            template = prefix + '{seq:' + width + '}'
+        } else {
+            if (!Object.hasOwn(alphabets, rule) || !validInt(length, 4, 32)) return []
+            template = prefix + '{' + rule + ':' + length + '}'
+        }
     }
 
+    const parts = parseTemplate(template)
+    if (!parts.length) return []
+    const sequential = parts.some(part => part.type === 'seq')
+    if (sequential && !validInt(start, 0, 999999999)) return []
+    let capacity = 1
+    let maxLength = 0
+    for (const part of parts) {
+        if (part.text) maxLength += part.text.length
+        else if (part.type === 'seq') maxLength += Math.max(part.length, String(start + count - 1).length)
+        else {
+            maxLength += part.length
+            capacity *= alphabets[part.type].length ** part.length
+        }
+    }
+    if (maxLength > 64 || maxLength + suffix.length > 254 || (!sequential && capacity < count)) return []
+
+    const indices = !sequential && capacity <= 2 ** 32 ? sampleIndices(capacity, count) : null
     const emails = new Set()
     for (let i = 0; emails.size < count && i < count * 3; i++) {
-        const part = sequential ? String(start + i).padStart(width, '0') : randomString(length, alphabets[rule])
-        const email = prefix + part + suffix
-        if (prefix.length + part.length > 64 || email.length > 254 || !isEmail(email)) return []
-        emails.add(email)
+        let index = indices?.[i]
+        const name = parts.map(({text, type, length}) => {
+            if (text) return text
+            if (type === 'seq') return String(start + i).padStart(length, '0')
+            const alphabet = alphabets[type]
+            if (!indices) return randomString(length, alphabet)
+            let result = ''
+            for (let j = 0; j < length; j++) {
+                result += alphabet[index % alphabet.length]
+                index = Math.floor(index / alphabet.length)
+            }
+            return result
+        }).join('')
+        if (!isEmail(name + suffix)) return []
+        emails.add(name + suffix)
     }
     return emails.size === count ? [...emails] : []
 }
