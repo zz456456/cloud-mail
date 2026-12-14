@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {formatLinkExport, generateAddresses, randomPassword} from './mailbox-batch.js'
+import {formatLinkExport, generateAddresses, randomPassword, runUserBatches} from './mailbox-batch.js'
 
 const options = {prefix: 'team', suffix: '@example.org', rule: 'sequence', count: 3, start: 8, width: 2}
 
@@ -58,4 +58,31 @@ test('rejects malformed, oversized or insufficient templates', () => {
     for (const template of ['', 'fixed', 'a@b', 'a{seq:0}', '{bad:4}', '{digits:33}', '{seq:3', 'a..{seq:2}', 'a{letters:1}', 'x'.repeat(62) + '{seq:3}']) {
         assert.deepEqual(generateAddresses({...options, rule: 'custom', template, count: 100}), [])
     }
+})
+
+test('bounds concurrency, waits for in-flight successes and retries only failed or unstarted batches', async () => {
+    const queue = [1, 2, 3, 4, 5]
+    const sent = []
+    const received = []
+    await assert.rejects(runUserBatches(queue, async chunk => {
+        sent.push(chunk)
+        if (chunk === 2) throw new Error('interrupted')
+        await new Promise(resolve => setTimeout(resolve, 5))
+        received.push(chunk)
+    }, () => false), /interrupted/)
+    assert.deepEqual(sent, [1, 2, 3])
+    assert.deepEqual(queue, [2, 4, 5])
+    assert.equal(received.length, 2)
+    await runUserBatches(queue, async chunk => received.push(chunk), () => false)
+    assert.deepEqual(received.sort(), [1, 2, 3, 4, 5])
+})
+
+test('queues no additional requests after stop', async () => {
+    const queue = [1, 2, 3, 4, 5]
+    let stop = false
+    await runUserBatches(queue, async () => {
+        await Promise.resolve()
+        stop = true
+    }, () => stop)
+    assert.deepEqual(queue, [4, 5])
 })

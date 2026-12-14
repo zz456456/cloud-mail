@@ -63,7 +63,7 @@ export async function batchAddUsers(c, params) {
 			.bind(type, os, browser, device, ip, ip, payload),
 		db.prepare(`INSERT INTO account (user_id, email, name)
 			SELECT u.user_id, u.email, json_extract(j.value, '$.name')
-			FROM json_each(?) AS j JOIN user AS u ON u.email COLLATE NOCASE = json_extract(j.value, '$.email')
+			FROM json_each(?) AS j CROSS JOIN user AS u ON u.email COLLATE NOCASE = json_extract(j.value, '$.email')
 				AND u.salt = json_extract(j.value, '$.salt')
 			RETURNING email`).bind(payload),
 		...(links?.statements ?? [])

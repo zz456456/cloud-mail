@@ -8,6 +8,10 @@ export function accountAdd(email, token, batch = false) {
     return http.post('/account/add', {email, token}, {noMsg: batch})
 }
 
+export function accountBatchAdd(list, receiveLink) {
+    return http.post('/account/batchAdd', {list, receiveLink})
+}
+
 export function accountSetName(accountId,name) {
     return http.put('/account/setName', {name,accountId})
 }

@@ -28,6 +28,7 @@ const requirePerms = [
 	'/account/receiveLink',
 	'/account/delete',
 	'/account/add',
+	'/account/batchAdd',
 	'/my/delete',
 	'/analysis/echarts',
 	'/role/add',
@@ -66,7 +67,7 @@ const requirePerms = [
 const premKey = {
 	'email:delete': ['/email/delete'],
 	'email:send': ['/email/send'],
-	'account:add': ['/account/add'],
+	'account:add': ['/account/add', '/account/batchAdd'],
 	'account:query': ['/account/list', '/account/receiveLink'],
 	'account:delete': ['/account/delete'],
 	'my:delete': ['/my/delete'],
@@ -141,6 +142,7 @@ app.use('*', async (c, next) => {
 
 		const permKeys = await permService.userPermKeys(c, authInfo.user.userId);
 
+		c.set('permKeys', permKeys);
 		const userPaths = permKeyToPaths(permKeys);
 
 		const userPermIndex = userPaths.findIndex(item => {

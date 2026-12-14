@@ -32,8 +32,8 @@ function newToken() {
 }
 
 // The caller runs this insert in the same D1 batch as the new users and mailboxes.
-// Only accounts matching a fresh, server-generated user salt can receive a link.
-export async function prepareBatchLinks(db, rows, options) {
+// Match a fresh server-generated user salt or a transaction-local account marker.
+export async function prepareBatchLinks(db, rows, options, personal = null) {
 	const { mode } = validateLinkOptions(options);
 	const tokens = new Map();
 	const bindings = await Promise.all(rows.map(async ({ email, salt }) => {
@@ -41,14 +41,18 @@ export async function prepareBatchLinks(db, rows, options) {
 		tokens.set(email, token);
 		return { email, salt, tokenHash: await digest(token) };
 	}));
+	const source = personal
+		? `CROSS JOIN account a ON a.email COLLATE NOCASE = json_extract(j.value, '$.email')
+			WHERE a.user_id = ? AND a.name = ?`
+		: `CROSS JOIN user u ON u.email COLLATE NOCASE = json_extract(j.value, '$.email')
+			AND u.salt = json_extract(j.value, '$.salt')
+			CROSS JOIN account a ON a.user_id = u.user_id AND a.email COLLATE NOCASE = u.email`;
 	const insert = db.prepare(`INSERT INTO receive_link
 		(account_id, user_id, token_hash, mode, after_id, expires_at)
-		SELECT a.account_id, u.user_id, json_extract(j.value, '$.tokenHash'), ?,
+		SELECT a.account_id, a.user_id, json_extract(j.value, '$.tokenHash'), ?,
 			(SELECT coalesce(max(email_id), 0) FROM email), 0
-		FROM json_each(?) AS j
-		JOIN user u ON u.email COLLATE NOCASE = json_extract(j.value, '$.email')
-			AND u.salt = json_extract(j.value, '$.salt')
-		JOIN account a ON a.user_id = u.user_id AND a.email COLLATE NOCASE = u.email`).bind(mode, JSON.stringify(bindings));
+		FROM json_each(?) AS j ${source}`)
+		.bind(mode, JSON.stringify(bindings), ...(personal ? [personal.userId, personal.marker] : []));
 	return { statements: [db.prepare(schema), insert], tokens };
 }
 

@@ -13,11 +13,34 @@ import roleService from './role-service';
 import { t } from '../i18n/i18n';
 import verifyRecordService from './verify-record-service';
 
+export function validateAddress(email, {domainList, minEmailPrefix, emailPrefixFilter}) {
+	if (!email) {
+		throw new BizError(t('emptyEmail'));
+	}
+
+	if (!verifyUtils.isEmail(email)) {
+		throw new BizError(t('notEmail'));
+	}
+
+	if (!domainList.includes('@' + emailUtils.getDomain(email))) {
+		throw new BizError(t('notExistDomain'));
+	}
+
+	if (emailUtils.getName(email).length < minEmailPrefix) {
+		throw new BizError(t('minEmailPrefix', { msg: minEmailPrefix } ));
+	}
+
+	if (emailPrefixFilter.some(content => emailUtils.getName(email).includes(content))) {
+		throw new BizError(t('banEmailPrefix'));
+	}
+}
+
 const accountService = {
 
 	async add(c, params, userId) {
 
-		const { addEmailVerify , addEmail, manyEmail, addVerifyCount, minEmailPrefix, emailPrefixFilter } = await settingService.query(c);
+		const settings = await settingService.query(c);
+		const { addEmailVerify, addEmail, manyEmail, addVerifyCount } = settings;
 
 		let { email, token } = params;
 
@@ -27,25 +50,7 @@ const accountService = {
 		}
 
 
-		if (!email) {
-			throw new BizError(t('emptyEmail'));
-		}
-
-		if (!verifyUtils.isEmail(email)) {
-			throw new BizError(t('notEmail'));
-		}
-
-		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
-			throw new BizError(t('notExistDomain'));
-		}
-
-		if (emailUtils.getName(email).length < minEmailPrefix) {
-			throw new BizError(t('minEmailPrefix', { msg: minEmailPrefix } ));
-		}
-
-		if (emailPrefixFilter.some(content => emailUtils.getName(email).includes(content))) {
-			throw new BizError(t('banEmailPrefix'));
-		}
+		validateAddress(email, settings);
 
 		let accountRow = await this.selectByEmailIncludeDel(c, email);
 

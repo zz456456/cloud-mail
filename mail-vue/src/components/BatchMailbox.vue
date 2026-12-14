@@ -106,8 +106,8 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {useSettingStore} from '@/store/setting.js'
-import {createReceiveLink} from '@/request/account.js'
-import {formatLinkExport, generateAddresses, randomPassword, MAX_MAILBOX_COUNT, USER_REQUEST_SIZE} from '@/utils/mailbox-batch.js'
+import {accountBatchAdd, createReceiveLink} from '@/request/account.js'
+import {formatLinkExport, generateAddresses, randomPassword, runUserBatches, MAX_MAILBOX_COUNT, USER_REQUEST_SIZE} from '@/utils/mailbox-batch.js'
 import {userBatchAdd} from '@/request/user.js'
 
 const props = defineProps({roles: Array, createAddress: Function})
@@ -168,27 +168,43 @@ async function run() {
   started.value = true
   stop.value = false
   error.value = ''
+  const options = withLinks.value ? {mode: mode.value} : undefined
   try {
     if (props.roles) {
-      const options = withLinks.value ? {mode: mode.value} : undefined
-      while (!stop.value && processed.value < addresses.value.length) {
-        // Keep this chunk's passwords stable across retries.
-        if (!pendingUsers.length) {
-          const offset = processed.value
-          pendingUsers = addresses.value.slice(offset, offset + USER_REQUEST_SIZE)
-              .map(email => ({email, password: random.value ? randomPassword() : password.value}))
+      if (!pendingUsers.length) {
+        for (let i = 0; i < addresses.value.length; i += USER_REQUEST_SIZE) {
+          pendingUsers.push(addresses.value.slice(i, i + USER_REQUEST_SIZE).map(email => ({email})))
         }
-        const result = await userBatchAdd(role.value, pendingUsers, options)
+      }
+      await runUserBatches(pendingUsers, async chunk => {
+        for (const row of chunk) row.password ??= random.value ? randomPassword() : password.value
+        const result = await userBatchAdd(role.value, chunk, options)
         const saved = new Set(result.created)
         const links = new Map(result.links?.map(link => [link.email, link]))
-        for (const row of pendingUsers) {
+        for (const row of chunk) {
           if (saved.has(row.email)) created.value.push({...row, ...links.get(row.email)})
           else skipped.value.push(row.email)
         }
-        pendingUsers = []
-      }
+      }, () => stop.value)
     } else {
+      let bulk = settingStore.settings.addEmailVerify === 1
       while (!stop.value && processed.value < addresses.value.length) {
+        if (bulk) {
+          const offset = processed.value
+          const list = addresses.value.slice(offset, offset + USER_REQUEST_SIZE)
+          const result = await accountBatchAdd(list, options)
+          if (result.single) {
+            bulk = false
+            continue
+          }
+          created.value.push(...result.created)
+          skipped.value.push(...result.skipped)
+          if (result.limitReached) {
+            error.value = result.limitReached
+            break
+          }
+          continue
+        }
         const email = addresses.value[processed.value]
         try {
           // Each address gets its own quota and Turnstile checks.
@@ -206,6 +222,11 @@ async function run() {
   } catch (err) {
     error.value = err.message || t('reqFailErrorMsg')
   } finally {
+    if (props.roles && addresses.value.length > USER_REQUEST_SIZE) {
+      const order = new Map(addresses.value.map((email, i) => [email, i]))
+      created.value.sort((a, b) => order.get(a.email) - order.get(b.email))
+      skipped.value.sort((a, b) => order.get(a) - order.get(b))
+    }
     busy.value = false
     if (created.value.length > before) emit('created')
   }

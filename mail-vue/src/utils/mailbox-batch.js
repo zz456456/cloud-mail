@@ -25,6 +25,25 @@ export function randomPassword() {
 export const MAX_MAILBOX_COUNT = 10000
 export const USER_REQUEST_SIZE = 100
 
+// Let at most three requests share the connection. Keep failed chunks in
+// the queue, and wait for in-flight requests before allowing resume/export.
+export async function runUserBatches(queue, send, shouldStop) {
+    let failure
+    async function worker() {
+        while (queue.length && !failure && !shouldStop()) {
+            const chunk = queue.shift()
+            try {
+                await send(chunk)
+            } catch (err) {
+                queue.unshift(chunk)
+                failure = err || new Error('Batch request failed')
+            }
+        }
+    }
+    await Promise.all([worker(), worker(), worker()])
+    if (failure) throw failure
+}
+
 function validInt(n, min, max) {
     return Number.isInteger(n) && n >= min && n <= max
 }

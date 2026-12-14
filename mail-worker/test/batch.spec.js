@@ -5,6 +5,7 @@ import constant from '../src/const/constant';
 import KvConst from '../src/const/kv-const';
 import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
+import { batchAddAccounts } from '../src/service/batch-account-service';
 import { batchAddUsers } from '../src/service/batch-user-service';
 import cryptoUtils from '../src/utils/crypto-utils';
 import { dbInit } from '../src/init/init';
@@ -77,6 +78,12 @@ it('requires user:add for independent users and enforces the personal address qu
 	expect((await post('/account/add', row('new'))).code).toBe(409);
 	expect((await post('/account/add', row('second'))).code).toBe(200);
 	expect((await post('/account/add', row('third'))).code).toBe(403);
+	const personal = {list: ['second@example.org', 'third@example.org']};
+	const limited = await post('/account/batchAdd', personal);
+	expect(limited.data.created).toEqual([]);
+	expect(limited.data.limitReached).toBeTruthy();
+	await env.db.prepare('DELETE FROM role_perm WHERE perm_id = 23').run();
+	expect((await post('/account/batchAdd', personal)).code).toBe(403);
 });
 
 it('issues unique links only to new users and keeps previous links intact', async () => {
@@ -101,4 +108,50 @@ it('rejects invalid link options and rolls back if link creation fails', async (
 	await env.db.prepare('CREATE TABLE receive_link (wrong_column TEXT)').run();
 	await expect(batchAddUsers(c, request)).rejects.toThrow();
 	expect(await env.db.prepare('SELECT count(*) AS n FROM user').first('n')).toBe(0);
+});
+
+async function setupPersonal(quota = 0) {
+	await dbInit.v3_0DB(c);
+	await add([row('owner')]);
+	await env.db.prepare('UPDATE role SET account_count = ? WHERE role_id = 1').bind(quota).run();
+	const settings = {manyEmail: 0, addEmail: 0, addEmailVerify: 1, minEmailPrefix: 2, emailPrefixFilter: ['blocked'], domainList: ['@example.org']};
+	const context = {...c, get: key => key === 'setting' ? settings : ['account:query']};
+	const create = (list, receiveLink) => batchAddAccounts(context, {list, receiveLink}, 1);
+	return {create, settings, context};
+}
+
+it('creates 100 personal addresses and links in order and never replaces existing links', async () => {
+	const {create} = await setupPersonal();
+	const list = Array.from({length: 100}, (_, i) => 'box' + i + '@example.org');
+	const links = {mode: 'code'};
+	const result = await create(list, links);
+	expect(result.created.map(r => r.email)).toEqual(list);
+	expect(new Set(result.created.map(r => r.token)).size).toBe(100);
+	expect(await env.db.prepare("SELECT count(*) AS n FROM account WHERE name || '@example.org' = email").first('n')).toBe(101);
+	const retry = await create(['BOX0@example.org', 'owner@example.org', 'extra@example.org'], links);
+	expect(retry.skipped).toEqual(['BOX0@example.org', 'owner@example.org']);
+	expect(retry.created).toHaveLength(1);
+	expect(await readLink(env.db, result.created[0].token)).toMatchObject({email: list[0]});
+	expect(await env.db.prepare('SELECT count(*) AS n FROM receive_link').first('n')).toBe(101);
+});
+
+it('stops at quota without counting duplicates and rejects disallowed addresses', async () => {
+	const {create, settings, context} = await setupPersonal(3);
+	for (const invalid of ['o@example.org','blocked@example.org','alias+tag@example.org','wrong@example.net']) {
+		await expect(create([invalid])).rejects.toMatchObject({name:'BizError'});
+	}
+	for (const verify of [0, 2]) {
+		settings.addEmailVerify = verify;
+		expect(await create(['valid@example.org'])).toEqual({single:true});
+	}
+	settings.addEmailVerify = 1;
+	const result = await create(['one@example.org','owner@example.org','two@example.org','three@example.org'], {mode:'mail'});
+	expect(result.created.map(r=>r.email)).toEqual(['one@example.org','two@example.org']);
+	expect(result.skipped).toEqual(['owner@example.org']);
+	expect(result.limitReached).toBeTruthy();
+	expect(await env.db.prepare('SELECT count(*) AS n FROM receive_link').first('n')).toBe(2);
+	await env.db.prepare("UPDATE role SET avail_domain = 'other.org'").run();
+	await expect(create(['four@example.org'])).rejects.toMatchObject({code:403});
+	context.get = key => key === 'setting' ? settings : [];
+	await expect(create(['five@example.org'], {mode:'mail'})).rejects.toMatchObject({code:403});
 });

@@ -6,14 +6,13 @@ keep_vars = true
 [observability]
 enabled = true
 
-#[[d1_databases]]
-#binding = "db"			# D1 binding name; do not change
-#database_name = ""		# D1 database name
-#database_id = ""		# D1 database id
+# Wrangler inherits the deployed Worker's existing resources by binding name.
+# Keep the IDs out of version control.
+[[d1_databases]]
+binding = "db"
 
-#[[kv_namespaces]]
-#binding = "kv"			# KV binding name; do not change
-#id = ""					# KV namespace id
+[[kv_namespaces]]
+binding = "kv"
 
 #[[r2_buckets]]
 #binding = "r2"			# R2 binding name; do not change

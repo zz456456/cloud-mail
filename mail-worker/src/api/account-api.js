@@ -1,4 +1,5 @@
 import app from '../hono/hono';
+import { batchAddAccounts } from '../service/batch-account-service';
 import accountService from '../service/account-service';
 import result from '../model/result';
 import userContext from '../security/user-context';
@@ -11,6 +12,12 @@ app.get('/account/list', async (c) => {
 app.delete('/account/delete', async (c) => {
 	await accountService.delete(c, c.req.query(), userContext.getUserId(c));
 	return c.json(result.ok());
+});
+
+app.post('/account/batchAdd', async c => {
+	c.header('Cache-Control', 'no-store');
+	const data = await batchAddAccounts(c, await c.req.json(), userContext.getUserId(c));
+	return c.json(result.ok(data));
 });
 
 app.post('/account/add', async (c) => {
