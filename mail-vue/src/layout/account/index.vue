@@ -18,12 +18,11 @@
             </div>
             <div class="settings" @click.stop>
               <Icon icon="fluent-color:clipboard-24" width="22" height="22" @click.stop="copyAccount(item.email)"/>
-              <Icon icon="fluent:settings-24-filled" width="21" height="21" color="#909399"
-                    v-if="showNullSetting(item)"/>
-              <el-dropdown v-else>
+              <el-dropdown trigger="click">
                 <Icon icon="fluent:settings-24-filled" width="21" height="21" color="#909399"/>
                 <template #dropdown>
                   <el-dropdown-menu>
+                    <el-dropdown-item @click="linkAccount = item">{{ $t('receiveLink') }}</el-dropdown-item>
                     <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item, index)">{{ $t('pin') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
@@ -75,8 +74,14 @@
       </div>
 
     </el-scrollbar>
-    <el-dialog v-model="showAdd" :title="$t('addAccount')">
-      <div class="container">
+    <ReceiveLink v-if="linkAccount" :account="linkAccount" @close="linkAccount = null" />
+    <el-dialog v-model="showAdd" :title="$t('addAccount')"
+               :show-close="!addLoading" :close-on-press-escape="!addLoading" :close-on-click-modal="false"
+               @closed="batchMode = false; verifyShow = false">
+      <el-segmented v-model="batchMode" block :disabled="addLoading" style="margin-bottom: 16px"
+                    :options="[{label: $t('singleCreate'), value: false}, {label: $t('batchCreate'), value: true}]" />
+      <BatchMailbox v-if="batchMode" v-model:busy="addLoading" :create-address="createAddress" @created="refreshAfterBatch" />
+      <div v-else class="container">
         <el-input v-model="addForm.email" ref="addRef" type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="submit">
           <template #append>
             <div @click.stop="openSelect">
@@ -128,6 +133,8 @@
   </div>
 </template>
 <script setup>
+import ReceiveLink from './ReceiveLink.vue'
+import BatchMailbox from '@/components/BatchMailbox.vue'
 import {Icon} from "@iconify/vue";
 import {computed, nextTick, reactive, ref, watch} from "vue";
 import {
@@ -154,6 +161,8 @@ const userStore = useUserStore();
 const accountStore = useAccountStore();
 const settingStore = useSettingStore();
 const emailStore = useEmailStore();
+const linkAccount = ref(null)
+const batchMode = ref(false)
 const showAdd = ref(false)
 const addLoading = ref(false);
 const domainList = computed(() => settingStore.domainList)
@@ -313,10 +322,6 @@ function setAllReceive(account) {
 }
 
 
-function showNullSetting(item) {
-  return !hasPerm('email:send') && !(item.accountId !== userStore.user.account.accountId && hasPerm('account:delete'))
-}
-
 function itemBg(accountId) {
   return accountStore.currentAccountId === accountId ? 'item-choose' : ''
 }
@@ -368,7 +373,7 @@ function add() {
   addForm.suffix = addForm.suffix || settingStore.domainList[0]
   showAdd.value = true
   setTimeout(() => {
-    addRef.value.focus()
+    addRef.value?.focus()
   }, 100)
 }
 
@@ -431,7 +436,7 @@ function getAccountList() {
       noLoading.value = true
     }
     if (accounts.length === 0) {
-      accountStore.currentAccount = list[0]
+      accountStore.currentAccount = list.find(item => item.accountId === accountStore.currentAccountId) ?? accountStore.currentAccount
     }
 
     accounts.push(...list)
@@ -446,7 +451,7 @@ function getAccountList() {
 }
 
 
-function submit() {
+async function submit() {
 
   if (addLoading.value) return
 
@@ -477,6 +482,28 @@ function submit() {
     return
   }
 
+  addLoading.value = true
+  try {
+    const account = await createAddress(addForm.email + addForm.suffix, false)
+    if (!account) return
+    addForm.email = ''
+    accounts.push(account)
+    ElMessage.success(t('addSuccessMsg'))
+    showAdd.value = false
+    userStore.refreshUserInfo()
+  } catch {
+    // The request interceptor displays the error.
+  } finally {
+    addLoading.value = false
+  }
+}
+
+function refreshAfterBatch() {
+  refresh()
+  userStore.refreshUserInfo()
+}
+
+async function createAddress(email, batch = true) {
   if (!verifyToken && (settingStore.settings.addEmailVerify === 0 || (settingStore.settings.addEmailVerify === 2 && settingStore.settings.addVerifyOpen))) {
     if (turnstileRecoveryAttempted) return
     if (!verifyShow.value) {
@@ -491,7 +518,7 @@ function submit() {
             recoverTurnstile()
           }
         } else {
-          window.turnstile.reset('.add-email-turnstile')
+          window.turnstile.reset(turnstileId)
         }
       })
     } else if (botJsError.value) {
@@ -506,35 +533,21 @@ function submit() {
     return;
   }
 
-  addLoading.value = true
-  accountAdd(addForm.email + addForm.suffix, verifyToken).then(account => {
-    addLoading.value = false
-    addForm.email = ''
-    accounts.push(account)
+  try {
+    const account = await accountAdd(email, verifyToken, batch)
     verifyToken = ''
-    settingStore.settings.addVerifyOpen = account.addVerifyOpen
-    ElMessage({
-      message: t('addSuccessMsg'),
-      type: "success",
-      plain: true
-    })
     verifyShow.value = false
-    showAdd.value = false
-    userStore.refreshUserInfo()
-  }).catch(res => {
-    if (res.code === 400) {
+    settingStore.settings.addVerifyOpen = account.addVerifyOpen
+    return account
+  } catch (err) {
+    if (err.code === 400) {
       verifyToken = ''
-      if (turnstileId) {
-        window.turnstile.reset(turnstileId)
-      } else {
-        nextTick(() => {
-          turnstileId = window.turnstile.render('.add-email-turnstile')
-        })
-      }
       verifyShow.value = true
+      if (turnstileId) window.turnstile.reset(turnstileId)
+      else await recoverTurnstile()
     }
-    addLoading.value = false
-  })
+    throw err
+  }
 }
 </script>
 <style>

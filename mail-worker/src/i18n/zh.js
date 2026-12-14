@@ -1,4 +1,6 @@
 const zh = {
+	invalidReceiveLink: '收件链接设置无效',
+	invalidUserBatch: '每批限 1 至 100 个不同的邮箱，密码长度为 6 至 30 位',
 	IncorrectPwd: '密码输入错误',
 	addAccountDisabled: '添加邮箱功能已关闭',
 	regDisabled: '注册功能已关闭',

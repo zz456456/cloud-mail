@@ -1,7 +1,7 @@
 <template>
   <div class="user-box">
     <div class="header-actions">
-      <Icon class="icon" icon="ion:add-outline" width="23" height="23" @click="openAdd"/>
+      <Icon v-perm="'user:add'" class="icon" icon="ion:add-outline" width="23" height="23" @click="openAdd"/>
       <div class="search">
         <el-input
             v-model="params.email"
@@ -163,8 +163,13 @@
         </el-button>
       </div>
     </el-dialog>
-    <el-dialog v-model="showAdd" :title="$t('addUser')" @closed="resetAddForm">
-      <div class="container">
+    <el-dialog v-model="showAdd" :title="$t('addUser')" destroy-on-close
+               :show-close="!addLoading" :close-on-press-escape="!addLoading" :close-on-click-modal="false"
+               @closed="batchMode = false; resetAddForm()">
+      <el-segmented v-model="batchMode" block :disabled="addLoading" style="margin-bottom: 16px"
+                    :options="[{label: $t('singleCreate'), value: false}, {label: $t('batchCreate'), value: true}]" />
+      <BatchMailbox v-if="batchMode" v-model:busy="addLoading" :roles="roleList" @created="getUserList(false)" />
+      <div v-else class="container">
         <el-input v-model="addForm.email" type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="submit">
           <template #append>
             <div @click.stop="openSelect">
@@ -377,6 +382,7 @@
 </template>
 
 <script setup>
+import BatchMailbox from '@/components/BatchMailbox.vue'
 import {defineOptions, h, reactive, ref, watch} from 'vue'
 import {
   userList,
@@ -482,6 +488,7 @@ const userForm = reactive({
   userId: 0,
 })
 
+const batchMode = ref(false)
 const showAdd = ref(false)
 const accountShow = ref(false)
 const addLoading = ref(false);

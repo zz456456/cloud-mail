@@ -3,6 +3,7 @@ import userService from '../service/user-service';
 import result from '../model/result';
 import userContext from '../security/user-context';
 import accountService from '../service/account-service';
+import { batchAddUsers } from '../service/batch-user-service';
 
 app.delete('/user/delete', async (c) => {
 	await userService.physicsDelete(c, c.req.query());
@@ -32,6 +33,12 @@ app.get('/user/list', async (c) => {
 app.post('/user/add', async (c) => {
 	await userService.add(c, await c.req.json());
 	return c.json(result.ok());
+});
+
+app.post('/user/batchAdd', async (c) => {
+	c.header('Cache-Control', 'no-store');
+	const data = await batchAddUsers(c, await c.req.json());
+	return c.json(result.ok(data));
 });
 
 app.put('/user/resetSendCount', async (c) => {

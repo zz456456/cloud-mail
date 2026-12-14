@@ -50,11 +50,11 @@ const accountService = {
 		let accountRow = await this.selectByEmailIncludeDel(c, email);
 
 		if (accountRow && accountRow.isDel === isDel.DELETE) {
-			throw new BizError(t('isDelAccount'));
+			throw new BizError(t('isDelAccount'), 409);
 		}
 
 		if (accountRow) {
-			throw new BizError(t('isRegAccount'));
+			throw new BizError(t('isRegAccount'), 409);
 		}
 
 		if (email.includes('+')) {

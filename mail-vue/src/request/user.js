@@ -26,6 +26,10 @@ export function userAdd(form) {
     return http.post('/user/add', form)
 }
 
+export function userBatchAdd(type, list, receiveLink) {
+    return http.post('/user/batchAdd', {type, list, receiveLink})
+}
+
 export function userRestSendCount(userId) {
     return http.put('/user/resetSendCount', {userId})
 }

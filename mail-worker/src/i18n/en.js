@@ -1,4 +1,6 @@
 const en = {
+	invalidReceiveLink: 'Invalid inbox link settings',
+	invalidUserBatch: 'Provide 1–100 unique addresses with passwords of 6–30 characters.',
 	IncorrectPwd: 'Incorrect password',
 	addAccountDisabled: 'Add Email Address feature is disabled',
 	regDisabled: 'Sign up is disabled',

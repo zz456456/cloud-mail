@@ -1,4 +1,5 @@
 import app from './hono/webs';
+import { receiveJson } from './api/receive-link-api';
 import { email } from './email/email';
 import userService from './service/user-service';
 import verifyRecordService from './service/verify-record-service';
@@ -22,6 +23,10 @@ export default {
 		// 邮件图片代理：校验链接签名后，由 Worker 代拉外链图。
 		if (url.pathname === '/proxy') {
 			return proxyService.fetchImage(env, url.searchParams);
+		}
+
+		if (req.method === 'GET' && url.pathname.startsWith('/api/receive/')) {
+			return receiveJson(env.db, url.pathname.slice('/api/receive/'.length));
 		}
 
 		if (url.pathname.startsWith('/api/')) {
