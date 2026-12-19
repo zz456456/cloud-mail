@@ -100,6 +100,8 @@ const zh = {
     total: '次数',
     growthTotalUsers: '用户数',
     searchByEmail: '输入邮箱搜索',
+    searchMailbox: '搜索邮箱地址',
+    noMatchingMailbox: '未找到匹配的邮箱',
     tabEmailAddress: '用户邮箱',
     tabReceived: '收件数量',
     tabSent: '发件数量',

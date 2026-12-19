@@ -100,6 +100,8 @@ const en = {
     total: 'Total',
     growthTotalUsers: 'Total Users',
     searchByEmail: 'Enter email to search',
+    searchMailbox: 'Search addresses',
+    noMatchingMailbox: 'No matching addresses',
     tabEmailAddress: 'Email',
     tabReceived: 'Received',
     tabSent: 'Sent',

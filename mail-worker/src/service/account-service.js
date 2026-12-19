@@ -119,6 +119,7 @@ const accountService = {
 	list(c, params, userId) {
 
 		let { accountId, size, lastSort } = params;
+		const keyword = params.keyword?.trim().toLowerCase();
 
 		accountId = Number(accountId);
 		size = Number(size);
@@ -140,14 +141,15 @@ const accountService = {
 			and(
 				eq(account.userId, userId),
 				eq(account.isDel, isDel.NORMAL),
-					or(
-						lt(account.sort, lastSort),
-						and(
-							eq(account.sort, lastSort),
-							gt(account.accountId, accountId)
-						)
-					))
+				keyword ? sql`instr(lower(${account.email}), ${keyword}) > 0` : undefined,
+				or(
+					lt(account.sort, lastSort),
+					and(
+						eq(account.sort, lastSort),
+						gt(account.accountId, accountId)
+					)
 				)
+			))
 			.orderBy(desc(account.sort), asc(account.accountId))
 			.limit(size)
 			.all();

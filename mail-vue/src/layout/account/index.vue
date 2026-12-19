@@ -1,12 +1,23 @@
 <template>
   <div class="account-box">
     <div class="head-opt">
+      <el-input v-model="search" class="mailbox-search" size="small" clearable maxlength="254"
+                :placeholder="$t('searchMailbox')" :aria-label="$t('searchMailbox')"
+                autocomplete="off" autocapitalize="off" :spellcheck="false"
+                @keyup.enter="refresh" @keydown.esc.stop="search = ''">
+        <template #prefix>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+          </svg>
+        </template>
+      </el-input>
       <Icon v-perm="'account:add'" class="icon add" icon="ion:add-outline" width="23" height="23" @click="add"/>
       <Icon class="icon refresh" icon="ion:reload" width="18" height="18" @click="refresh"/>
     </div>
     <el-scrollbar class="scrollbar" ref="scrollbarRef">
       <div v-infinite-scroll="getAccountList" :infinite-scroll-distance="600" :infinite-scroll-immediate="false">
-        <el-card class="item" :class="itemBg(item.accountId)" v-for="(item, index) in accounts" :key="item.accountId"
+        <el-card class="item" :class="itemBg(item.accountId)" v-for="item in accounts" :key="item.accountId"
                  @click="changeAccount(item)">
           <div class="account">
             {{ item.email }}
@@ -24,7 +35,7 @@
                   <el-dropdown-menu>
                     <el-dropdown-item @click="linkAccount = item">{{ $t('receiveLink') }}</el-dropdown-item>
                     <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
-                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item, index)">{{ $t('pin') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item)">{{ $t('pin') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
                                       @click="remove(item)">{{ $t('delete') }}
                     </el-dropdown-item>
@@ -69,7 +80,7 @@
           <div>{{ $t('noMoreData') }}</div>
         </div>
         <div class="empty" v-if="noLoading && accounts.length === 0">
-          <el-empty :description="$t('noMessagesFound')"/>
+          <el-empty :description="$t(keyword ? 'noMatchingMailbox' : 'noMessagesFound')"/>
         </div>
       </div>
 
@@ -136,7 +147,7 @@
 import ReceiveLink from './ReceiveLink.vue'
 import BatchMailbox from '@/components/BatchMailbox.vue'
 import {Icon} from "@iconify/vue";
-import {computed, nextTick, reactive, ref, watch} from "vue";
+import {computed, nextTick, onBeforeUnmount, reactive, ref, watch} from "vue";
 import {
   accountList,
   accountAdd,
@@ -145,7 +156,6 @@ import {
   accountSetAllReceive,
   accountSetAsTop
 } from "@/request/account.js";
-import {sleep} from "@/utils/time-utils.js"
 import {isEmail} from "@/utils/verify-utils.js";
 import {useSettingStore} from "@/store/setting.js";
 import {useAccountStore} from "@/store/account.js";
@@ -184,15 +194,16 @@ let verifyErrorCount = 0
 let turnstileRecoveryAttempted = false
 const turnstileContainer = ref(null)
 const turnstileContainerKey = ref(0)
-let first = true
+const search = ref('')
+const keyword = computed(() => search.value.trim())
+let searchTimer
+let listVersion = 0
 const addForm = reactive({
   email: '',
   suffix: settingStore.domainList[0]
 })
 let skeletonRows = 10
-const queryParams = {
-  size: 30
-}
+const pageSize = 30
 
 const mySelect = ref()
 
@@ -200,8 +211,26 @@ if (hasPerm('account:query')) {
   getAccountList()
 }
 
-watch(() => accountStore.changeUserAccountName, () => {
-  accounts[0].name = accountStore.changeUserAccountName
+watch(keyword, value => {
+  clearTimeout(searchTimer)
+  if (!value) return refresh()
+  // Invalidate older pages as soon as the keyword changes, including during debounce.
+  listVersion++
+  getSkeletonRows()
+  accounts.length = 0
+  loading.value = true
+  noLoading.value = false
+  searchTimer = setTimeout(refresh, 250)
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  listVersion++
+})
+
+watch(() => accountStore.changeUserAccountName, name => {
+  const main = accounts.find(item => item.accountId === userStore.user.account.accountId)
+  if (main) main.name = name
 })
 
 watch(() => settingStore.domainList, (list) => {
@@ -336,8 +365,8 @@ function remove(account) {
   }).then(() => {
     accountDelete(account.accountId).then(() => {
       const index = accounts.findIndex(item => item.accountId === account.accountId);
-      accounts.splice(index, 1);
-      if (accounts.length < queryParams.size) {
+      if (index >= 0) accounts.splice(index, 1);
+      if (accounts.length < pageSize) {
         getAccountList()
       }
       ElMessage({
@@ -350,16 +379,13 @@ function remove(account) {
 }
 
 function refresh() {
-  if (loading.value) {
-    return
-  }
+  clearTimeout(searchTimer)
+  listVersion++
   loading.value = false
   followLoading.value = false
   noLoading.value = false
-  queryParams.accountId = 0
-  queryParams.lastSort = null
-  getSkeletonRows();
-  scrollbarRef.value.setScrollTop(0)
+  if (accounts.length) getSkeletonRows()
+  scrollbarRef.value?.setScrollTop(0)
   accounts.splice(0, accounts.length)
   getAccountList()
 }
@@ -377,7 +403,7 @@ function add() {
   }, 100)
 }
 
-function setAsTop(account, index) {
+function setAsTop(account) {
   accountSetAsTop(account.accountId).then(() => {
     ElMessage({
       message: t('setSuccess'),
@@ -385,8 +411,7 @@ function setAsTop(account, index) {
       plain: true,
     })
 
-    const [item] = accounts.splice(index, 1);
-    accounts.splice(1, 0, item);
+    refresh()
 
   });
 }
@@ -419,32 +444,25 @@ function getAccountList() {
     followLoading.value = true
   }
 
-  let start = Date.now();
+  const version = listVersion
 
   const accountId = accounts.length > 0 ? accounts.at(-1).accountId : 0;
   const lastSort = accounts.length > 0 ? accounts.at(-1).sort : null;
 
-  accountList(accountId, queryParams.size, lastSort).then(async list => {
-
-    let end = Date.now();
-    let duration = end - start;
-    if (duration < 300) {
-      await sleep(300 - duration)
-    }
-
-    if (list.length < queryParams.size) {
+  accountList(accountId, pageSize, lastSort, keyword.value).then(list => {
+    if (version !== listVersion) return
+    if (list.length < pageSize) {
       noLoading.value = true
     }
-    if (accounts.length === 0) {
-      accountStore.currentAccount = list.find(item => item.accountId === accountStore.currentAccountId) ?? accountStore.currentAccount
-    }
+    const current = list.find(item => item.accountId === accountStore.currentAccountId)
+    if (current) accountStore.currentAccount = current
 
     accounts.push(...list)
 
     loading.value = false
     followLoading.value = false
-    first = false
   }).catch(() => {
+    if (version !== listVersion) return
     loading.value = false
     followLoading.value = false
   })
@@ -487,7 +505,8 @@ async function submit() {
     const account = await createAddress(addForm.email + addForm.suffix, false)
     if (!account) return
     addForm.email = ''
-    accounts.push(account)
+    if (keyword.value || !noLoading.value) refresh()
+    else accounts.push(account)
     ElMessage.success(t('addSuccessMsg'))
     showAdd.value = false
     userStore.refreshUserInfo()
@@ -573,6 +592,13 @@ path[fill="#ffdda1"] {
 
     .icon {
       cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .mailbox-search {
+      flex: 1;
+      min-width: 0;
+      margin-right: 8px;
     }
 
     .refresh {
